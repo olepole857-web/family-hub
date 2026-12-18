@@ -69,3 +69,7 @@
 .calendar-month+.calendar-month{border-top:2px solid #d7dbe7;margin-top:24px;padding-top:22px}
 .calendar-month-title{font-size:clamp(23px,5.5vw,30px);font-weight:820;letter-spacing:-.025em;color:#25283a;margin:5px 3px 13px}
 .calendar-load-more{height:1px;pointer-events:none}
+
+/* Keep today visible below the sticky navigation after automatic scroll. */
+.calendar-row{scroll-margin-top:125px}
+.date-label.today{outline:2px solid #6abf80;outline-offset:0}
