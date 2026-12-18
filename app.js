@@ -4,10 +4,10 @@
 const $=id=>document.getElementById(id);
 const cfg=window.FAMILY_HUB_CONFIG||{};
 const cloud=Boolean(cfg.supabaseUrl&&cfg.supabasePublishableKey);
-const now=new Date();
+let now=new Date();
 const monthNames=["Januar","Februar","März","April","Mai","Juni","Juli","August","September","Oktober","November","Dezember"];
 const dayNames=["So.","Mo.","Di.","Mi.","Do.","Fr.","Sa."];
-const st={page:"calendar",month:new Date(now.getFullYear(),now.getMonth(),1),events:[],notes:[],members:[],profiles:[],activeProfileId:null,avatarUrls:{},avatarCache:{},avatarTargetId:null,avatarBusy:false,familyId:null,user:null,client:null,reloading:false,channel:null,busy:false,calendarStartMonth:null,calendarLastMonth:null};
+const st={page:"calendar",month:new Date(now.getFullYear(),now.getMonth(),1),events:[],notes:[],members:[],profiles:[],activeProfileId:null,avatarUrls:{},avatarCache:{},avatarTargetId:null,avatarBusy:false,familyId:null,user:null,client:null,reloading:false,channel:null,busy:false,calendarStartMonth:null,calendarLastMonth:null,pendingTodayJump:true};
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const iso=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,"0"),String(d.getDate()).padStart(2,"0")].join("-");
 const dateFor=s=>{const [y,m,d]=s.split("-").map(Number);return new Date(y,m-1,d)};
@@ -78,6 +78,7 @@ function chooseProfile(id){
  localStorage.setItem(profileStorageKey(),id);
  if($("profile-dialog").open)$("profile-dialog").close();
  render();
+ jumpToTodayOnEntry();
 }
 function showProfileChooser(){
  if(!cloud||!st.familyId)return;
@@ -178,6 +179,26 @@ async function renameProfile(id){
  await reload(true);status("Profil wurde umbenannt.");
  }catch(e){status("Umbenennen fehlgeschlagen: "+(e.message||e),"error");}
 }
+/* Opening FAMILY HUB returns to today's date; normal scrolling remains unchanged. */
+function jumpToTodayOnEntry(force=false){
+ if(st.page!=="calendar"||(cloud&&(!st.familyId||$("profile-dialog").open||$("login-dialog").open)))return;
+ if(!force&&!st.pendingTodayJump)return;
+ st.pendingTodayJump=false;
+ now=new Date();
+ st.month=new Date(now.getFullYear(),now.getMonth(),1);
+ render(true);
+ requestAnimationFrame(()=>{
+  requestAnimationFrame(()=>{
+   const row=document.querySelector(".date-label.today")?.closest(".calendar-row");
+   if(row)row.scrollIntoView({behavior:"auto",block:"start"});
+   syncCalendarScroll();
+  });
+ });
+}
+function goToToday(){
+ st.page="calendar";
+ jumpToTodayOnEntry(true);
+}
 function demo(){
 st.events=localRead("family-hub.events.v1")||[
 {id:uuid(),event_date:iso(now),event_time:"10:30",all_day:false,title:"Arzt",details:""},
@@ -187,9 +208,9 @@ st.events=localRead("family-hub.events.v1")||[
 {id:uuid(),event_date:addDay(now,4),event_time:"18:00",all_day:false,title:"Familienessen",details:""}];
 st.notes=localRead("family-hub.notes.v1")||[{id:uuid(),body:"Einkaufsliste für das Wochenende",done:false}];
 st.members=[{display_name:"Familienmitglied 1"},{display_name:"Familienmitglied 2"},{display_name:"Familienmitglied 3"}];saveLocal();
-status("Demo-Modus: Daten werden nur auf diesem Gerät gespeichert. Für die gemeinsame Nutzung Supabase verbinden.","demo");render();
+status("Demo-Modus: Daten werden nur auf diesem Gerät gespeichert. Für die gemeinsame Nutzung Supabase verbinden.","demo");render();jumpToTodayOnEntry();
 }
-function showLogin(){st.user=null;$("add-button").hidden=true;$("main-content").innerHTML='<div class="panel"><h1>Willkommen bei FAMILY HUB</h1><p>Bitte anmelden, um den Familienkalender zu sehen.</p></div>';if(!$("login-dialog").open)$("login-dialog").showModal()}
+function showLogin(){st.pendingTodayJump=true;st.page="calendar";st.user=null;$("add-button").hidden=true;$("main-content").innerHTML='<div class="panel"><h1>Willkommen bei FAMILY HUB</h1><p>Bitte anmelden, um den Familienkalender zu sehen.</p></div>';if(!$("login-dialog").open)$("login-dialog").showModal()}
 function hideLogin(){if($("login-dialog").open)$("login-dialog").close()}
 async function initCloud(){
 if(!window.supabase?.createClient){status("Supabase-Bibliothek konnte nicht geladen werden. Bitte Verbindung prüfen.","error");return}
@@ -198,7 +219,18 @@ st.client.auth.onAuthStateChange((event)=>{if(event==="SIGNED_OUT"){if(st.channe
 const {data,error}=await st.client.auth.getSession();if(error)throw error;
 if(data.session){st.user=data.session.user;await reload()}else showLogin();
 window.addEventListener("focus",()=>{if(st.user)reload(true)});
-document.addEventListener("visibilitychange",()=>{if(!document.hidden&&st.user)reload(true)});
+let lastHiddenAt=null;
+document.addEventListener("visibilitychange",()=>{
+ if(document.hidden){lastHiddenAt=Date.now();return;}
+ const oldDay=iso(now),newDay=iso(new Date());
+ now=new Date();
+ const awayFor=lastHiddenAt?Date.now()-lastHiddenAt:0;
+ lastHiddenAt=null;
+ if(st.page==="calendar"&&(awayFor>=10000||oldDay!==newDay)&&![...document.querySelectorAll("dialog")].some(x=>x.open)){
+  jumpToTodayOnEntry(true);
+ }
+ if(st.user)reload(true);
+});
 setInterval(()=>{if(!document.hidden&&st.user)reload(true)},30000);
 }catch(e){status("Anmeldung kann nicht gestartet werden: "+(e.message||e),"error");showLogin()}
 }
@@ -219,7 +251,7 @@ st.events=r[0].data||[];st.notes=r[1].data||[];st.members=r[2].data||[];st.profi
 await refreshAvatarUrls();
 hideLogin();if(!quiet)status("Gemeinsamer Kalender verbunden – alle Familienmitglieder sehen die Änderungen.","demo");
 if(!st.channel){st.channel=st.client.channel("family-hub-"+st.familyId).on("postgres_changes",{event:"*",schema:"public",table:"events",filter:"family_id=eq."+st.familyId},()=>reload(true)).on("postgres_changes",{event:"*",schema:"public",table:"notes",filter:"family_id=eq."+st.familyId},()=>reload(true)).on("postgres_changes",{event:"*",schema:"public",table:"family_profiles",filter:"family_id=eq."+st.familyId},()=>reload(true)).subscribe()}
-render();ensureSelectedProfile();
+render();ensureSelectedProfile();jumpToTodayOnEntry();
 }catch(e){status("Laden fehlgeschlagen: "+(e.message||e),"error");if(!quiet)render()}finally{st.reloading=false}
 }
 function iconFor(title){const t=title.toLowerCase();if(/arzt|klinik|zahnarzt/.test(t))return "♧";if(/einkauf/.test(t))return "🛒";if(/geburtstag|feier/.test(t))return "🎁";if(/schule|uni/.test(t))return "🎓";if(/fußball|sport/.test(t))return "⚽";if(/essen/.test(t))return "🍴";if(/müll/.test(t))return "♻";if(/flug|urlaub/.test(t))return "✈";return "•"}
@@ -417,8 +449,8 @@ $("event-allday").addEventListener("change",e=>{$("event-time").disabled=e.targe
 $("event-repeat").addEventListener("change",updateRecurrenceForm);
 $("event-date").addEventListener("change",updateRecurrenceForm);
 $("add-button").addEventListener("click",()=>st.page==="notes"?openNote():openEvent());
-document.querySelectorAll(".nav-item").forEach(x=>x.addEventListener("click",()=>go(x.dataset.page)));
-$("today-button").addEventListener("click",()=>{st.month=new Date(now.getFullYear(),now.getMonth(),1);go("calendar");setTimeout(()=>document.querySelector(".date-label.today")?.scrollIntoView({behavior:"smooth",block:"center"}),100)});
+document.querySelectorAll(".nav-item").forEach(x=>x.addEventListener("click",()=>x.dataset.page==="calendar"?goToToday():go(x.dataset.page)));
+$("today-button").addEventListener("click",goToToday);
 $("month-picker-button").addEventListener("click",()=>{const s=$("jump-month");s.innerHTML=monthNames.map((v,i)=>'<option value="'+i+'">'+v+'</option>').join("");s.value=st.month.getMonth();$("jump-year").value=st.month.getFullYear();$("month-dialog").showModal()});
 $("jump-button").addEventListener("click",()=>{const y=Number($("jump-year").value),m=Number($("jump-month").value);if(y>=2000&&y<=2100){st.month=new Date(y,m,1);$("month-dialog").close();go("calendar")}});
 for(const id of ["menu-button","more-button"])$(id).addEventListener("click",()=>$("menu-dialog").showModal());
@@ -427,7 +459,7 @@ $("menu-switch-profile").addEventListener("click",()=>{$("menu-dialog").close();
 $("menu-help").addEventListener("click",()=>{$("menu-dialog").close();go("help")});
 $("logout-button").addEventListener("click",async()=>{$("menu-dialog").close();if(st.client)await st.client.auth.signOut()});
 document.querySelectorAll("[data-close-dialog]").forEach(b=>b.addEventListener("click",()=>$(b.dataset.closeDialog).close()));
-$("main-content").addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;if(b.dataset.eventId)openEvent(undefined,b.dataset.eventId);else if(b.dataset.addDate)openEvent(b.dataset.addDate);else if(b.dataset.monthShift)changeMonth(Number(b.dataset.monthShift));else if(b.dataset.go)go(b.dataset.go);else if(b.dataset.noteId)openNote(b.dataset.noteId);else if(b.dataset.switchProfile)showProfileChooser();else if(b.dataset.uploadAvatar)beginAvatarUpload(b.dataset.uploadAvatar);else if(b.dataset.removeAvatar)removeAvatar(b.dataset.removeAvatar);else if(b.dataset.renameProfile)renameProfile(b.dataset.renameProfile);else if(b.id==="no-member-logout")st.client?.auth.signOut()});
+$("main-content").addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;if(b.dataset.eventId)openEvent(undefined,b.dataset.eventId);else if(b.dataset.addDate)openEvent(b.dataset.addDate);else if(b.dataset.monthShift)changeMonth(Number(b.dataset.monthShift));else if(b.dataset.go)(b.dataset.go==="calendar"?goToToday():go(b.dataset.go));else if(b.dataset.noteId)openNote(b.dataset.noteId);else if(b.dataset.switchProfile)showProfileChooser();else if(b.dataset.uploadAvatar)beginAvatarUpload(b.dataset.uploadAvatar);else if(b.dataset.removeAvatar)removeAvatar(b.dataset.removeAvatar);else if(b.dataset.renameProfile)renameProfile(b.dataset.renameProfile);else if(b.id==="no-member-logout")st.client?.auth.signOut()});
 $("main-content").addEventListener("change",async e=>{const id=e.target.dataset.noteCheck,n=st.notes.find(x=>x.id===id);if(!n)return;try{await saveNote({...n,done:e.target.checked})}catch(x){status("Notiz konnte nicht geändert werden: "+x.message,"error");render()}});
 $("delete-event").addEventListener("click",async()=>{const id=$("event-form").elements.id.value;if(!id)return;const old=st.events.find(x=>x.id===id),series=(old?.repeat_frequency||"none")!=="none",multiDay=old?.event_end_date&&old.event_end_date>old.event_date;if(!confirm(series?"Gesamte Terminserie mit allen Wiederholungen löschen?":multiDay?"Mehrtägigen Termin für den gesamten Zeitraum löschen?":"Termin löschen?"))return;busy(true);try{await remove("events",id);$("event-dialog").close()}catch(e){$("event-error").textContent=e.message}finally{busy(false)}});
 $("delete-note").addEventListener("click",async()=>{const id=$("note-form").elements.id.value;if(!id||!confirm("Notiz löschen?"))return;busy(true);try{await remove("notes",id);$("note-dialog").close()}catch(e){$("note-error").textContent=e.message}finally{busy(false)}});
@@ -452,6 +484,7 @@ window.addEventListener("scroll",()=>{
  calendarScrollScheduled=true;
  requestAnimationFrame(()=>{calendarScrollScheduled=false;syncCalendarScroll();});
 },{passive:true});
+if("scrollRestoration" in history)history.scrollRestoration="manual";
 cloud?initCloud():demo();
 if("serviceWorker" in navigator&&location.protocol==="https:")navigator.serviceWorker.register("./sw.js").catch(()=>{});
 })();
